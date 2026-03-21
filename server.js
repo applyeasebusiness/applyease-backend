@@ -5,43 +5,56 @@ require('dotenv').config();
 
 const app = express();
 
-// Allow your React app to talk to this server
+// ── CORS ──────────────────────────────────────────────────────────────────────
 app.use(cors());
-// Allow the server to read JSON data from the form
+
+// ── Body Parser ───────────────────────────────────────────────────────────────
 app.use(express.json());
 
-// The API endpoint your React app will call
+// ── Health Check (Render pings GET / to confirm service is alive) ─────────────
+app.get('/', (req, res) => {
+  res.status(200).json({ status: 'ApplyEase Backend is running ✅' });
+});
+
+// ── Contact / Booking Endpoint ────────────────────────────────────────────────
 app.post('/api/contact', async (req, res) => {
   const { fullName, email, phone, service, message, preferredDate } = req.body;
 
-  // 1. Configure Nodemailer to use your Gmail
+  // Basic validation
+  if (!fullName || !email || !service) {
+    return res.status(400).json({ success: false, message: 'Missing required fields.' });
+  }
+
+  // Check env vars are present (helps debug on live server)
+  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+    console.error('❌ EMAIL_USER or EMAIL_PASS is not set in environment variables!');
+    return res.status(500).json({ success: false, message: 'Server email configuration error.' });
+  }
+
+  // Configure Nodemailer with Gmail
   const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
       user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_PASS
-    }
+      pass: process.env.EMAIL_PASS,
+    },
   });
 
-  // 2. Format the email you will receive (Premium HTML Template)
   const mailOptions = {
-    from: process.env.EMAIL_USER,
-    to: process.env.EMAIL_USER, // Sends the email to yourself
-    replyTo: email, // If you hit 'reply' in Gmail, it goes to the customer
-    subject: `New ApplyEase Booking: ${service} - ${fullName}`,
+    from: `"ApplyEase Bot" <${process.env.EMAIL_USER}>`,
+    to: process.env.EMAIL_USER,
+    replyTo: email,
+    subject: `New ApplyEase Booking: ${service} — ${fullName}`,
     html: `
       <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background-color: #ffffff;">
-        
         <div style="background-color: #1e293b; color: #ffffff; padding: 30px 20px; text-align: center;">
-          <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: 0.5px;">New Booking Request</h1>
+          <h1 style="margin: 0; font-size: 24px; font-weight: 600;">New Booking Request</h1>
           <p style="margin: 8px 0 0 0; color: #94a3b8; font-size: 14px;">ApplyEase Online Services</p>
         </div>
-
         <div style="padding: 30px;">
           <p style="font-size: 16px; color: #334155; margin-bottom: 25px;">
-            You have received a new service request from <strong>${fullName}</strong>.
+            New service request from <strong>${fullName}</strong>.
           </p>
-
           <table style="width: 100%; border-collapse: collapse; margin-bottom: 25px;">
             <tbody>
               <tr>
@@ -54,7 +67,9 @@ app.post('/api/contact', async (req, res) => {
               </tr>
               <tr>
                 <td style="padding: 12px 0; border-bottom: 1px solid #f1f5f9; color: #64748b; font-size: 14px;">Email Address</td>
-                <td style="padding: 12px 0; border-bottom: 1px solid #f1f5f9; color: #2563eb; font-weight: 500; font-size: 15px;"><a href="mailto:${email}" style="color: #2563eb; text-decoration: none;">${email}</a></td>
+                <td style="padding: 12px 0; border-bottom: 1px solid #f1f5f9; color: #0f172a; font-weight: 500; font-size: 15px;">
+                  <a href="mailto:${email}" style="color: #2563eb; text-decoration: none;">${email}</a>
+                </td>
               </tr>
               <tr>
                 <td style="padding: 12px 0; border-bottom: 1px solid #f1f5f9; color: #64748b; font-size: 14px;">Phone Number</td>
@@ -66,32 +81,32 @@ app.post('/api/contact', async (req, res) => {
               </tr>
             </tbody>
           </table>
-
           <div style="background-color: #f8fafc; border-left: 4px solid #3b82f6; padding: 15px 20px; border-radius: 4px;">
             <p style="margin: 0 0 8px 0; color: #64748b; font-size: 13px; font-weight: 600; text-transform: uppercase;">Additional Message</p>
             <p style="margin: 0; color: #334155; font-size: 15px; line-height: 1.5; white-space: pre-wrap;">${message || '<i>No additional details provided.</i>'}</p>
           </div>
         </div>
-
         <div style="background-color: #f1f5f9; padding: 15px; text-align: center; border-top: 1px solid #e2e8f0;">
-          <p style="margin: 0; font-size: 12px; color: #64748b;">This email was generated securely by the ApplyEase Backend Server.</p>
+          <p style="margin: 0; font-size: 12px; color: #64748b;">Generated by ApplyEase Backend Server.</p>
         </div>
       </div>
-    `
+    `,
   };
 
-  // 3. Send the email
   try {
     await transporter.sendMail(mailOptions);
+    console.log(`✅ Email sent: ${service} by ${fullName}`);
     res.status(200).json({ success: true, message: 'Email sent successfully!' });
   } catch (error) {
-    console.error('Error sending email:', error);
-    res.status(500).json({ success: false, message: 'Failed to send email.' });
+    console.error('❌ Email error:', error.message);
+    res.status(500).json({ success: false, message: 'Failed to send email. Please try again.' });
   }
 });
 
-// Start the server
+// ── Start Server ──────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
-  console.log(`ApplyEase Backend running on port ${PORT}`);
+  console.log(`✅ ApplyEase Backend running on port ${PORT}`);
+  console.log(`   EMAIL_USER configured: ${!!process.env.EMAIL_USER}`);
+  console.log(`   EMAIL_PASS configured: ${!!process.env.EMAIL_PASS}`);
 });
