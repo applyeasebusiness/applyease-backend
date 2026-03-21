@@ -1,6 +1,8 @@
 const express = require('express');
 const nodemailer = require('nodemailer');
 const cors = require('cors');
+const fs = require('fs');
+const path = require('path');
 require('dotenv').config();
 
 const app = express();
@@ -11,27 +13,95 @@ app.use(cors());
 // ── Body Parser ───────────────────────────────────────────────────────────────
 app.use(express.json());
 
-// ── Health Check (Render pings GET / to confirm service is alive) ─────────────
+// ── Jobs Data File (persists on disk) ─────────────────────────────────────────
+const JOBS_FILE = path.join(__dirname, 'jobs.json');
+
+function readJobs() {
+  try {
+    if (!fs.existsSync(JOBS_FILE)) return [];
+    const raw = fs.readFileSync(JOBS_FILE, 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return [];
+  }
+}
+
+function writeJobs(jobs) {
+  fs.writeFileSync(JOBS_FILE, JSON.stringify(jobs, null, 2), 'utf8');
+}
+
+// ── Health Check ──────────────────────────────────────────────────────────────
 app.get('/', (req, res) => {
   res.status(200).json({ status: 'ApplyEase Backend is running ✅' });
 });
 
-// ── Contact / Booking Endpoint ────────────────────────────────────────────────
+// ── JOBS API ──────────────────────────────────────────────────────────────────
+
+// GET all jobs (public — used by CurrentOpenings page)
+app.get('/api/jobs', (req, res) => {
+  const jobs = readJobs();
+  res.status(200).json(jobs);
+});
+
+// POST create a new job (admin only — protected by secret key)
+app.post('/api/jobs', (req, res) => {
+  const adminKey = req.headers['x-admin-key'];
+  if (adminKey !== process.env.ADMIN_KEY) {
+    return res.status(401).json({ success: false, message: 'Unauthorized.' });
+  }
+  const jobs = readJobs();
+  const newJob = { ...req.body, id: Date.now() };
+  jobs.unshift(newJob); // newest first
+  writeJobs(jobs);
+  res.status(201).json({ success: true, job: newJob });
+});
+
+// PUT update an existing job (admin only)
+app.put('/api/jobs/:id', (req, res) => {
+  const adminKey = req.headers['x-admin-key'];
+  if (adminKey !== process.env.ADMIN_KEY) {
+    return res.status(401).json({ success: false, message: 'Unauthorized.' });
+  }
+  const jobs = readJobs();
+  const id = Number(req.params.id);
+  const index = jobs.findIndex(j => j.id === id);
+  if (index === -1) {
+    return res.status(404).json({ success: false, message: 'Job not found.' });
+  }
+  jobs[index] = { ...req.body, id };
+  writeJobs(jobs);
+  res.status(200).json({ success: true, job: jobs[index] });
+});
+
+// DELETE a job (admin only)
+app.delete('/api/jobs/:id', (req, res) => {
+  const adminKey = req.headers['x-admin-key'];
+  if (adminKey !== process.env.ADMIN_KEY) {
+    return res.status(401).json({ success: false, message: 'Unauthorized.' });
+  }
+  const jobs = readJobs();
+  const id = Number(req.params.id);
+  const updated = jobs.filter(j => j.id !== id);
+  if (updated.length === jobs.length) {
+    return res.status(404).json({ success: false, message: 'Job not found.' });
+  }
+  writeJobs(updated);
+  res.status(200).json({ success: true });
+});
+
+// ── CONTACT / BOOKING ENDPOINT ────────────────────────────────────────────────
 app.post('/api/contact', async (req, res) => {
   const { fullName, email, phone, service, message, preferredDate } = req.body;
 
-  // Basic validation
   if (!fullName || !email || !service) {
     return res.status(400).json({ success: false, message: 'Missing required fields.' });
   }
 
-  // Check env vars are present (helps debug on live server)
   if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
-    console.error('❌ EMAIL_USER or EMAIL_PASS is not set in environment variables!');
+    console.error('❌ EMAIL_USER or EMAIL_PASS is not set!');
     return res.status(500).json({ success: false, message: 'Server email configuration error.' });
   }
 
-  // Configure Nodemailer with Gmail
   const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
@@ -109,4 +179,5 @@ app.listen(PORT, () => {
   console.log(`✅ ApplyEase Backend running on port ${PORT}`);
   console.log(`   EMAIL_USER configured: ${!!process.env.EMAIL_USER}`);
   console.log(`   EMAIL_PASS configured: ${!!process.env.EMAIL_PASS}`);
+  console.log(`   ADMIN_KEY  configured: ${!!process.env.ADMIN_KEY}`);
 });
